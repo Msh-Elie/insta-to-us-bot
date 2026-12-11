@@ -28,7 +28,7 @@ log = logging.getLogger("insta-bot")
 
 TOKEN = os.environ["TELEGRAM_TOKEN"]
 ALLOWED = int(os.getenv("ALLOWED_USER_ID", "0"))
-LIEN_RE = re.compile(r"https?://(?:www\.)?instagram\.com/\S+")
+LIEN_RE = re.compile(r"https?://(?:(?:www|m)\.)?instagram\.com/\S+", re.IGNORECASE)
 LIMITE_ENVOI_TELEGRAM = 50 * 1024 * 1024      # ce que le bot peut t'envoyer
 LIMITE_RECEPTION_TELEGRAM = 20 * 1024 * 1024  # ce que le bot peut télécharger depuis Telegram
 
@@ -62,9 +62,10 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not autorise(update):
         return
     await update.message.reply_text(
-        "Prêt. Envoie-moi un lien Instagram (réel ou carrousel) ou directement une vidéo, "
-        "puis choisis la modèle.\n\n"
-        "Pour lancer le préchauffage de tous les téléphones d’une modèle : /prechauffage")
+        "Prêt. Envoie un lien Instagram pour préparer un post ou un carrousel, "
+        "ou envoie directement une vidéo.\n"
+        "Pour le préchauffage, envoie simplement le nombre de vidéos à consulter (1 à 100), "
+        "puis choisis la modèle.")
 
 
 
@@ -83,7 +84,7 @@ async def prechauffage(update: Update, context: ContextTypes.DEFAULT_TYPE):
         reply_markup=clavier_modeles(cle, action="w"))
 
 
-async def lancer_prechauffage(query, nom: str, comptes: list):
+async def lancer_prechauffage(query, nom: str, comptes: list, browse_video: int):
     """Crée une tâche GeeLark sur chaque téléphone de la modèle sélectionnée."""
     statut = await query.message.reply_text(f"🔥 {nom} : lancement du préchauffage sur tous les téléphones…")
     telephones = list({c["id"]: c for c in comptes}.values())
@@ -97,7 +98,7 @@ async def lancer_prechauffage(query, nom: str, comptes: list):
         try:
             task_id = await asyncio.to_thread(
                 geelark.creer_tache_prechauffage, compte["id"], debut,
-                f"{nom} - warmup - {compte['nom']}")
+                f"{nom} - warmup - {compte['nom']}", browse_video)
             ok += 1
             lignes.append(f"✅ {compte['nom']} : tâche {task_id}")
         except Exception as e:
@@ -117,9 +118,32 @@ async def recevoir_lien(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     if await reprendre_traduction(update, context):
         return
-    m = LIEN_RE.search(update.message.text or "")
+
+    texte = (update.message.text or "").strip()
+
+    # Un nombre seul déclenche le préchauffage ; un lien Instagram reste réservé aux posts.
+    if re.fullmatch(r"\d+", texte):
+        browse_video = int(texte)
+        if not 1 <= browse_video <= 100:
+            await update.message.reply_text("Le nombre doit être compris entre 1 et 100 vidéos.")
+            return
+        if not geelark.est_configure():
+            await update.message.reply_text("❌ GeeLark n'est pas configuré. Ajoute GEELARK_TOKEN sur Render.")
+            return
+        cle = uuid.uuid4().hex[:8]
+        context.user_data.setdefault("attentes", {})[cle] = {
+            "type": "prechauffage",
+            "browse_video": browse_video,
+        }
+        await update.message.reply_text(
+            f"🔥 Préchauffage de {browse_video} vidéos par téléphone.\nQuelle modèle veux-tu sélectionner ?",
+            reply_markup=clavier_modeles(cle, action="w"))
+        return
+
+    m = LIEN_RE.search(texte)
     if not m:
-        await update.message.reply_text("Envoie-moi un lien instagram.com/reel/… ou /p/…, ou une vidéo.")
+        await update.message.reply_text(
+            "Envoie un lien Instagram pour préparer un post, ou un nombre de 1 à 100 pour le préchauffage.")
         return
     await demander_modele(update, context, {"type": "lien", "url": m.group(0)})
 
@@ -168,7 +192,9 @@ async def choix_modele(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await query.answer()
     if action == "w":
         await query.edit_message_text(f"🔥 {nom} : préparation du préchauffage…")
-        await lancer_prechauffage(query, nom, comptes)
+        await lancer_prechauffage(
+            query, nom, comptes,
+            int(travail.get("browse_video", geelark.NB_VIDEOS_PRECHAUFFAGE)))
         return
     await query.edit_message_text(f"⏳ {nom} : téléchargement et traduction…")
     await traiter(query, context, travail, nom, comptes)
