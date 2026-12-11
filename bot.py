@@ -37,13 +37,13 @@ def autorise(update: Update) -> bool:
     return bool(ALLOWED) and update.effective_user is not None and update.effective_user.id == ALLOWED
 
 
-def clavier_modeles(cle: str) -> InlineKeyboardMarkup:
+def clavier_modeles(cle: str, action: str = "m") -> InlineKeyboardMarkup:
     boutons = []
     for nom, comptes in modeles.charger().items():
         us = sum(c["pays"] == "US" for c in comptes)
         fr = sum(c["pays"] == "FR" for c in comptes)
         libelle = f"{nom} ({us} US · {fr} FR)" if comptes else f"{nom} (aucun compte)"
-        boutons.append([InlineKeyboardButton(libelle, callback_data=f"m|{cle}|{nom}")])
+        boutons.append([InlineKeyboardButton(libelle, callback_data=f"{action}|{cle}|{nom}")])
     boutons.append([InlineKeyboardButton("❌ Annuler", callback_data=f"x|{cle}|")])
     return InlineKeyboardMarkup(boutons)
 
@@ -63,7 +63,53 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     await update.message.reply_text(
         "Prêt. Envoie-moi un lien Instagram (réel ou carrousel) ou directement une vidéo, "
-        "puis choisis la modèle.")
+        "puis choisis la modèle.\n\n"
+        "Pour lancer le préchauffage de tous les téléphones d’une modèle : /prechauffage")
+
+
+
+async def prechauffage(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Demande une modèle, puis lance le préchauffage sur tous ses téléphones."""
+    if not autorise(update):
+        return
+    if not geelark.est_configure():
+        await update.message.reply_text("❌ GeeLark n'est pas configuré. Ajoute GEELARK_TOKEN sur Render.")
+        return
+    cle = uuid.uuid4().hex[:8]
+    context.user_data.setdefault("attentes", {})[cle] = {"type": "prechauffage"}
+    await update.message.reply_text(
+        f"🔥 Quelle modèle veux-tu préchauffer ?\\n"
+        f"Tous ses téléphones recevront une tâche de consultation de {geelark.NB_VIDEOS_PRECHAUFFAGE} vidéos.",
+        reply_markup=clavier_modeles(cle, action="w"))
+
+
+async def lancer_prechauffage(query, nom: str, comptes: list):
+    """Crée une tâche GeeLark sur chaque téléphone de la modèle sélectionnée."""
+    statut = await query.message.reply_text(f"🔥 {nom} : lancement du préchauffage sur tous les téléphones…")
+    telephones = list({c["id"]: c for c in comptes}.values())
+    if not telephones:
+        await statut.edit_text(f"❌ {nom} : aucun téléphone configuré.")
+        return
+
+    debut = int(time.time()) + geelark.DELAI_PRECHAUFFAGE
+    lignes, ok = [], 0
+    for index, compte in enumerate(telephones):
+        try:
+            task_id = await asyncio.to_thread(
+                geelark.creer_tache_prechauffage, compte["id"], debut,
+                f"{nom} - warmup - {compte['nom']}")
+            ok += 1
+            lignes.append(f"✅ {compte['nom']} : tâche {task_id}")
+        except Exception as e:
+            log.exception("échec préchauffage %s", compte["nom"])
+            lignes.append(f"❌ {compte['nom']} : {e}")
+        if index < len(telephones) - 1:
+            await asyncio.sleep(1.2)
+
+    await statut.edit_text(
+        f"{'✅' if ok == len(telephones) else '⚠️'} {nom} : {ok}/{len(telephones)} tâche(s) de préchauffage créée(s).\\n"
+        f"Consultation prévue : {geelark.NB_VIDEOS_PRECHAUFFAGE} vidéos par téléphone.\\n\\n"
+        + "\\n".join(lignes))
 
 
 async def recevoir_lien(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -120,6 +166,10 @@ async def choix_modele(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     attentes.pop(cle, None)
     await query.answer()
+    if action == "w":
+        await query.edit_message_text(f"🔥 {nom} : préparation du préchauffage…")
+        await lancer_prechauffage(query, nom, comptes)
+        return
     await query.edit_message_text(f"⏳ {nom} : téléchargement et traduction…")
     await traiter(query, context, travail, nom, comptes)
 
@@ -251,6 +301,7 @@ async def envoyer_medias(message, post) -> None:
 def main():
     app = Application.builder().token(TOKEN).build()
     app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("prechauffage", prechauffage))
     app.add_handler(MessageHandler(filters.VIDEO | filters.Document.VIDEO, recevoir_video))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, recevoir_lien))
     app.add_handler(CallbackQueryHandler(choix_modele))

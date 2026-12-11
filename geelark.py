@@ -24,7 +24,9 @@ TOKEN = os.getenv("GEELARK_TOKEN", "")      # token OU API Key (GeeHub)
 APP_ID = os.getenv("GEELARK_APP_ID", "")    # si renseigné : authentification par clé (API Key + AppId)
 PHONE_ID = os.getenv("GEELARK_PHONE_ID", "")
 DELAI_PUBLICATION = int(os.getenv("GEELARK_DELAY_SECONDS", "300"))  # 1re publication 5 min après la création de la tâche
-ECART_COMPTES = int(os.getenv("GEELARK_STAGGER_SECONDS", "600"))     # puis 10 min d'écart entre chaque compte
+ECART_COMPTES = int(os.getenv("GEELARK_STAGGER_SECONDS", "600"))
+NB_VIDEOS_PRECHAUFFAGE = int(os.getenv("GEELARK_WARMUP_VIDEOS", "100"))
+DELAI_PRECHAUFFAGE = int(os.getenv("GEELARK_WARMUP_DELAY_SECONDS", "60"))     # puis 10 min d'écart entre chaque compte
 
 
 class GeeLarkError(RuntimeError):
@@ -84,3 +86,29 @@ def creer_tache(type_post: str, urls: list, caption: str, phone_id: str, quand: 
     else:
         data = _post("/rpa/task/instagramPubReelsImages", {**base, "image": urls[:10], "publishPost": True})
     return str(data.get("taskId", "?"))
+
+
+def creer_tache_prechauffage(phone_id: str, quand: int, nom: str,
+                            browse_video: int = NB_VIDEOS_PRECHAUFFAGE) -> str:
+    """Lance le préchauffage Instagram natif GeeLark sur un cloud phone."""
+    if not 1 <= int(browse_video) <= 100:
+        raise ValueError("Le nombre de vidéos doit être compris entre 1 et 100.")
+    payload = {
+        "name": nom[:128],
+        "scheduleAt": int(quand),
+        "id": str(phone_id),
+        "browseVideo": int(browse_video),
+    }
+    for tentative, attente in enumerate((0, 2, 4, 8), start=1):
+        if attente:
+            time.sleep(attente)
+        try:
+            data = _post("/rpa/task/instagramWarmup", payload)
+            break
+        except GeeLarkError as exc:
+            if "40007" not in str(exc) or tentative == 4:
+                raise
+    task_id = data.get("taskId")
+    if not task_id:
+        raise GeeLarkError("GeeLark n'a pas renvoyé d'identifiant de tâche de préchauffage.")
+    return str(task_id)

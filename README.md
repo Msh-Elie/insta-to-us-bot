@@ -24,3 +24,14 @@ Tant que `GEELARK_TOKEN` est vide, le bot te renvoie le média + les légendes s
 
 ## Si un post refuse de se télécharger
 Instagram bloque parfois les serveurs. Exporte tes cookies Instagram (extension « Get cookies.txt » sur ton navigateur connecté) et ajoute-les sur Render comme **Secret File** `cookies.txt`, puis ajoute la variable `IG_COOKIES_FILE=/etc/secrets/cookies.txt`.
+
+
+## 4. Préchauffage Instagram
+
+Dans Telegram, envoie `/prechauffage`, sélectionne une modèle : le bot crée une tâche de préchauffage Instagram GeeLark sur chacun de ses cloud phones configurés (US et FR). Par défaut, chaque téléphone reçoit une tâche pour consulter 100 vidéos.
+
+Variables facultatives sur Render :
+- `GEELARK_WARMUP_VIDEOS` : nombre de vidéos à consulter par téléphone (1 à 100, défaut 100).
+- `GEELARK_WARMUP_DELAY_SECONDS` : délai avant le démarrage des tâches (défaut 60 secondes).
+
+Le bot affiche le résultat séparément pour chaque téléphone et les identifiants de tâches créées. Le préchauffage utilise l'endpoint officiel GeeLark `instagramWarmup`.
